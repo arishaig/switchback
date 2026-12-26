@@ -1,6 +1,8 @@
 """GTK4 Application class for Switchback GUI."""
 
 import sys
+import gi
+gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk
 from switchback.gui.main_window import SwitchbackWindow
 

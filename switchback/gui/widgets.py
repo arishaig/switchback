@@ -126,14 +126,15 @@ class WallpaperChooser(Gtk.Box):
                     height=300,  # Max height
                     preserve_aspect_ratio=True
                 )
-                # Set the pixbuf to the picture widget
-                self.preview.set_pixbuf(pixbuf)
+                # Set the pixbuf to the picture widget using paintable (GTK4)
+                texture = Gdk.Texture.new_for_pixbuf(pixbuf)
+                self.preview.set_paintable(texture)
             except Exception as e:
                 # If loading fails, clear the preview
-                self.preview.set_pixbuf(None)
+                self.preview.set_paintable(None)
         else:
             # Clear preview if no valid path
-            self.preview.set_pixbuf(None)
+            self.preview.set_paintable(None)
 
 
 class ColorButton(Gtk.Box):

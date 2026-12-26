@@ -32,7 +32,7 @@ class Config:
     latitude: float
     longitude: float
     timezone: str
-    mode: str = "wallpaper"
+    mode: str = "generated"
     wallpapers: Optional[Dict[str, Path]] = None
     generated: Optional[GeneratedConfig] = None
     check_interval_fallback: int = 300
@@ -40,7 +40,7 @@ class Config:
     monitor: str = ""
 
     # Transition settings
-    transitions_enabled: bool = False
+    transitions_enabled: bool = True
     transitions_granularity: int = 3600
     transitions_cache_blends: bool = True
     transitions_cache_dir: str = "~/.cache/switchback"
@@ -268,22 +268,44 @@ location:
   longitude: {lon}
   timezone: "{tz}"
 
-wallpapers:
-  night: ~/Pictures/backgrounds/night.jpg
-  morning: ~/Pictures/backgrounds/morning.jpg
-  afternoon: ~/Pictures/backgrounds/afternoon.jpg
+# Mode: "generated" creates wallpapers from a logo, "wallpaper" uses image files
+mode: generated
+
+# Generated mode: creates wallpapers from a logo with time-based colors
+generated:
+  logo: ~/Pictures/logo.svg  # Your logo (SVG or PNG)
+  logo_scale: 0.3            # Logo size relative to screen height (0.0-1.0)
+  logo_position: center      # Logo position: center, top, or bottom
+
+  # Background colors (warm nights, cool mornings, bright afternoons)
+  background_colors:
+    night: "#1a1412"         # Deep espresso - warm & cozy
+    morning: "#d4e4ed"       # Soft powder blue - fresh & cool
+    afternoon: "#f4efe8"     # Soft ivory - bright & clean
+
+  # Logo colors (complementary to backgrounds for good contrast)
+  logo_colors:
+    night: "#d4b896"         # Warm honey/sand
+    morning: "#2d4a5c"       # Deep slate blue
+    afternoon: "#4a6272"     # Medium slate-teal
+
+# Alternative: wallpaper mode (uncomment and set mode: wallpaper)
+# wallpapers:
+#   night: ~/Pictures/backgrounds/night.jpg
+#   morning: ~/Pictures/backgrounds/morning.jpg
+#   afternoon: ~/Pictures/backgrounds/afternoon.jpg
 
 settings:
   check_interval_fallback: 300  # Safety check interval (seconds)
   preload_all: true             # Preload all wallpapers at startup
   monitor: ""                   # Monitor name (empty = all monitors)
 
-  # Gradual wallpaper transitions (optional)
+  # Gradual wallpaper transitions
   transitions:
-    enabled: false                # Enable gradual transitions between wallpapers
-    granularity: 3600             # How often to update wallpaper blend (seconds, default: 1 hour)
+    enabled: true                 # Smooth color/image blending between periods
+    granularity: 3600             # Update interval in seconds (default: 1 hour)
     cache_blends: true            # Cache blended images for better performance
-    cache_dir: "~/.cache/switchback"  # Where to store cached blends
+    cache_dir: "~/.cache/switchback"
 """
 
     config_path.write_text(template)

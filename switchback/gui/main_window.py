@@ -15,6 +15,9 @@ from switchback.gui.widgets import WallpaperChooser, ColorButton
 logger = logging.getLogger(__name__)
 
 
+
+
+
 class SwitchbackWindow(Gtk.ApplicationWindow):
     """Main application window with status and configuration tabs."""
 
@@ -54,6 +57,13 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         except Exception as e:
             self.show_error_dialog("Error loading configuration", str(e))
 
+        # Build UI
+        self.build_ui()
+
+        # Start periodic updates if config loaded successfully
+        if self.config:
+            GLib.timeout_add_seconds(1, self.update_status)
+
     def _load_config_relaxed(self):
         """Load config without validating that wallpaper/logo paths exist."""
         try:
@@ -68,12 +78,8 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         except Exception as e:
             logger.warning(f"Could not load config: {e}")
 
-        # Build UI
-        self.build_ui()
 
-        # Start periodic updates if config loaded successfully
-        if self.config:
-            GLib.timeout_add_seconds(1, self.update_status)
+
 
     def show_error_dialog(self, title, message):
         """Show an error dialog."""
@@ -92,11 +98,14 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         """Build the main UI with tabs."""
         # Create main container
         main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        main_box.set_hexpand(True)
+        main_box.set_vexpand(True)
 
         # Create stack for tabs
         stack = Gtk.Stack()
         stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
-        stack.set_vexpand(True)  # Allow stack to expand vertically
+        stack.set_vexpand(True)
+        stack.set_hexpand(True)
 
         # Create stack switcher
         stack_switcher = Gtk.StackSwitcher()
@@ -203,6 +212,8 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         # Scrolled window for config content
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_hexpand(True)
+        scrolled.set_vexpand(True)
 
         # Main box
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
@@ -261,9 +272,11 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         wallpaper_box.append(wallpaper_title)
 
         # Use a horizontal box to display wallpaper choosers side by side
-        wallpaper_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        wallpaper_hbox.set_margin_start(12)
-        wallpaper_hbox.set_homogeneous(True)
+        self.wallpaper_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.wallpaper_hbox.set_hexpand(True)
+        self.wallpaper_hbox.set_halign(Gtk.Align.FILL)
+        self.wallpaper_hbox.set_margin_start(12)
+        self.wallpaper_hbox.set_homogeneous(True)
 
         # Night wallpaper
         night_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -276,7 +289,7 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
             parent=self
         )
         night_box.append(self.night_chooser)
-        wallpaper_hbox.append(night_box)
+        self.wallpaper_hbox.append(night_box)
 
         # Morning wallpaper
         morning_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -289,7 +302,7 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
             parent=self
         )
         morning_box.append(self.morning_chooser)
-        wallpaper_hbox.append(morning_box)
+        self.wallpaper_hbox.append(morning_box)
 
         # Afternoon wallpaper
         afternoon_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -302,9 +315,9 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
             parent=self
         )
         afternoon_box.append(self.afternoon_chooser)
-        wallpaper_hbox.append(afternoon_box)
+        self.wallpaper_hbox.append(afternoon_box)
 
-        wallpaper_box.append(wallpaper_hbox)
+        wallpaper_box.append(self.wallpaper_hbox)
         vbox.append(wallpaper_box)
 
         # Unsaved changes indicator
@@ -504,6 +517,8 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         # Scrolled window for content
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_hexpand(True)
+        scrolled.set_vexpand(True)
 
         # Main box
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
@@ -605,8 +620,10 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         preview_box.set_margin_start(12)
 
-        preview_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        preview_hbox.set_homogeneous(True)
+        self.preview_hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.preview_hbox.set_hexpand(True)
+        self.preview_hbox.set_halign(Gtk.Align.FILL)
+        self.preview_hbox.set_homogeneous(True)
 
         # Original logo preview
         original_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
@@ -622,7 +639,7 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         original_frame = Gtk.Frame()
         original_frame.set_child(self.original_logo_preview)
         original_vbox.append(original_frame)
-        preview_hbox.append(original_vbox)
+        self.preview_hbox.append(original_vbox)
 
         # Colored logo preview with background
         colored_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
@@ -639,9 +656,9 @@ class SwitchbackWindow(Gtk.ApplicationWindow):
         colored_frame = Gtk.Frame()
         colored_frame.set_child(self.colored_preview_area)
         colored_vbox.append(colored_frame)
-        preview_hbox.append(colored_vbox)
+        self.preview_hbox.append(colored_vbox)
 
-        preview_box.append(preview_hbox)
+        preview_box.append(self.preview_hbox)
 
         # Spinner for loading state
         self.generation_spinner = Gtk.Spinner()

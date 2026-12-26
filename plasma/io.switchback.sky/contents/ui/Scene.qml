@@ -2,6 +2,7 @@ import QtQuick
 import "astro.js" as Astro
 import "weather.js" as Weather
 import "forest.js" as Forest
+import "birds.js" as Birds
 
 // Everything visual lives here, with no Plasma imports, so that it can also be
 // run by tools/preview.qml under plain qml6.
@@ -163,6 +164,37 @@ Item {
         onTriggered: if (Date.now() - scene.reportedAt > 14 * 60000) scene.fetchWeather()
     }
 
+    property bool birds: false
+    property var flight: null          // the flypast under way, if any
+    property real untilBirds: 40       // the first comes soon after start-up
+
+    property real birdAge: 0           // seconds into the flypast
+    onFlightChanged: birdAge = flight ? flight.age : 0
+
+    // Wingbeats need the screen's own frame rate, so flocks have their own clock
+    FrameAnimation {
+        running: scene.flight !== null && scene.speed > 0 && scene.visible
+        onTriggered: {
+            scene.birdAge += Math.min(frameTime, 0.1);
+            if (scene.birdAge >= scene.flight.duration)
+                scene.flight = null;
+        }
+    }
+
+    function advanceBirds(dt) {
+        if (flight !== null) {
+            if (!birds || sky.sun.alt <= -4)
+                flight = null;
+        } else if (birds) {
+            untilBirds -= dt;
+            // they stay down in the dark and in heavy weather
+            if (untilBirds <= 0 && sky.sun.alt > -1 && weather.rain < 0.3 && weather.snow < 0.3) {
+                flight = Birds.start(effectiveNow);
+                untilBirds = Birds.wait();
+            }
+        }
+    }
+
     Timer {
         readonly property bool animating: scene.speed > 0
         // Falling rain and snow need a higher frame rate to read as motion.
@@ -177,6 +209,7 @@ Item {
             if (!animating)
                 return;
             scene.animTime = (scene.animTime + dt * scene.speed) % 3600;
+            scene.advanceBirds(dt);
             // Clouds drift with the wind, never quite stopping.
             const wind = scene.weather.wind * (scene.siteLatitude < 0 ? -1 : 1);
             const rate = (wind > 0 ? -1 : 1) * (0.003 + Math.min(Math.abs(wind), 60) * 0.0004);
@@ -194,6 +227,8 @@ Item {
     ShaderEffect {
         anchors.fill: parent
         blending: false
+        // Keeps the landscape from being redrawn every time the birds move
+        layer.enabled: scene.flight !== null
         fragmentShader: "../shaders/sky.frag.qsb"
 
         property size resolution: Qt.size(width, height)
@@ -205,6 +240,8 @@ Item {
         property real fog: scene.weather.fog
         property real wind: scene.weather.wind
         property real windSpeed: scene.weather.windSpeed
+        // The lake ices over across the degree around freezing
+        property real frozen: Math.max(0, Math.min(1, 0.5 - (scene.weather.temperature ?? 10)))
         // Sun altitude as far as sky colours go; eclipses pull it toward dusk.
         property real elevation: scene.sky.sun.alt - scene.eclipseDark * Math.max(scene.sky.sun.alt + 8, 0)
         property real hourAngle: scene.sky.sun.hourAngle
@@ -237,6 +274,30 @@ Item {
         property vector3d groundColor: Qt.vector3d(...scene.groundColour)
         property vector3d sunDirection: scene.direction(scene.sky.sun)
         property vector3d moonDirection: scene.direction(scene.sky.moon)
+        // Birds settle into the trees as the light goes
+        property real roost: scene.birds ? Math.max(0, Math.min(1, (1 - scene.sky.sun.alt) / 5)) : 0
         property var logoTexture: logo
+    }
+
+    ShaderEffect {
+        id: flockQuad
+        visible: scene.flight !== null && scene.style === 0
+        readonly property var lead: scene.flight ? Birds.position(scene.flight, scene.birdAge) : null
+        readonly property int heading: scene.flight ? scene.flight.heading : 1
+        width: 0.42 * scene.height
+        height: 0.32 * scene.height
+        x: lead ? lead.x * scene.width - (heading > 0 ? 0.34 : 0.08) * scene.height : 0
+        y: lead ? (lead.y - 0.16) * scene.height : 0
+        // mirrored to fly the other way
+        transform: Scale { origin.x: 0.21 * scene.height; xScale: flockQuad.heading }
+        fragmentShader: "../shaders/birds.frag.qsb"
+
+        property real sceneHeight: scene.height
+        property real kind: scene.flight ? scene.flight.kind : 0
+        property real birdAge: scene.birdAge
+        property real birdSeed: scene.flight ? scene.flight.seed : 0
+        // fainter in cloud and fog
+        property real shade: 0.78 * (1 - 0.6 * Math.max(0, Math.min(1,
+            (Math.max(scene.weather.low, scene.weather.mid * 0.9) - 0.55) / 0.45))) * (1 - 0.5 * scene.weather.fog)
     }
 }

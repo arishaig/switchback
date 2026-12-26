@@ -23,6 +23,7 @@ WallpaperItem {
         latitude: root.configuration.Latitude
         longitude: root.configuration.Longitude
         liveWeather: root.configuration.LiveWeather
+        birds: root.configuration.Birds
         speed: root.configuration.Speed
         frameRate: root.configuration.FrameRate
         logoMode: root.configuration.LogoMode

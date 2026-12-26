@@ -31,6 +31,7 @@ After editing the shader, rebuild it (needs `qt6-shadertools`):
 ```bash
 cd plasma/io.switchback.sky/contents/shaders
 /usr/lib/qt6/bin/qsb --qt6 -o sky.frag.qsb sky.frag
+/usr/lib/qt6/bin/qsb --qt6 -o birds.frag.qsb birds.frag
 ```
 
 The sun and moon are computed from your location and the clock: position, phase,
@@ -65,6 +66,14 @@ on each other.
 The nearer hills take their colour from the season and the local forest: brown
 in a bare winter, green in spring and summer, rust or gold in autumn, and dark
 green where conifers dominate.
+
+With **Birds** on (off by default), a hawk, a flock of small birds, or geese in spring
+and autumn, crosses the Landscape sky every 4 to 15 minutes, by day and outside
+heavy weather. At night some roost in the nearer trees.
+
+A small lake in the foreground reflects the sky, the far bank, and the sun or
+moon (with its phase) while they stand above it. With live weather on, it freezes when the air is below freezing (at once,
+unlike a real lake).
 
 `plasma/tools/preview.qml` renders frames for chosen times without Plasma; usage
 is at the top of the file.

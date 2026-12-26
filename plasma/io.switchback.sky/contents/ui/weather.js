@@ -6,7 +6,7 @@ function url(latitude, longitude) {
     return "https://api.open-meteo.com/v1/forecast?latitude=" + latitude.toFixed(1)
         + "&longitude=" + longitude.toFixed(1)
         + "&current=weather_code,cloud_cover_low,cloud_cover_mid,cloud_cover_high,"
-        + "precipitation,visibility,wind_speed_10m,wind_direction_10m";
+        + "precipitation,visibility,wind_speed_10m,wind_direction_10m,temperature_2m";
 }
 
 // Turns a reply's "current" block into the numbers the shader draws.
@@ -29,11 +29,12 @@ function conditions(c) {
         fog: fog,
         // Rightward speed on screen, facing the equator; wind direction is where it comes from.
         wind: c.wind_speed_10m * Math.sin(c.wind_direction_10m * Math.PI / 180),
-        windSpeed: c.wind_speed_10m
+        windSpeed: c.wind_speed_10m,
+        temperature: c.temperature_2m
     };
 }
 
 // Used when the weather is off or unknown: a few passing clouds.
 function fair() {
-    return { low: 0.35, mid: 0.2, high: 0.15, rain: 0, snow: 0, fog: 0, wind: -10, windSpeed: 10 };
+    return { low: 0.35, mid: 0.2, high: 0.15, rain: 0, snow: 0, fog: 0, wind: -10, windSpeed: 10, temperature: 10 };
 }

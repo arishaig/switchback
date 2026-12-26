@@ -28,6 +28,7 @@ layout(std140, binding = 0) uniform buf {
     float fog;
     float wind;         // km/h, rightward
     float windSpeed;    // km/h, any direction
+    float frozen;       // 0 open water, 1 iced over
     float evergreen;    // share of trees that are conifers
     float leaf;         // how much leaf the others have, 0..1
     vec3 leafColor;
@@ -36,6 +37,7 @@ layout(std140, binding = 0) uniform buf {
     vec3 groundColor;   // hillsides in this place and season
     vec3 sunDirection;  // x right, y up, z toward the viewer
     vec3 moonDirection;
+    float roost;        // 0 none, 1 birds settled in the trees
     float seed;
     float style;
     float logoScale;    // 0 hides the logo
@@ -124,10 +126,78 @@ float overcast() {
     return smoothstep(0.55, 1.0, max(clouds.x, clouds.y * 0.9));
 }
 
+// A bird hunched on a perch. p is relative to its feet, in tree heights.
+float perched(vec2 p, float facing, float fine) {
+    p.x *= facing;
+    float body = (length((p - vec2(0.0, 0.045)) / vec2(0.075, 0.052)) - 1.0) * 0.052;
+    float head = length(p - vec2(0.055, 0.095)) - 0.032;
+    float tail = max(abs(p.y - 0.030 + 0.35 * (p.x + 0.09)) - 0.016, abs(p.x + 0.09) - 0.045);
+    return smoothstep(fine, -fine, min(min(body, head), tail));
+}
+
+// Birds roosting in this tree, if any: only some trees near enough to see them.
+// spread narrows the perches to match a narrow crown.
+float roosting(vec2 p, float h, bool conifer, int i, float spread, float fine) {
+    if (roost <= 0.0 || i < 2 || fract(h * 47.0) > 0.22)
+        return 0.0;
+    float side = fract(h * 29.0) < 0.5 ? -1.0 : 1.0;
+    // out on the limbs of a bare tree, or on the boughs of a conifer
+    vec2 first = conifer ? vec2(side * 0.11, 0.50) : vec2(side * 0.19 * spread, 0.555);
+    vec2 second = conifer ? vec2(-side * 0.16, 0.26) : vec2(-side * 0.128 * spread, 0.745);
+    float cover = perched(p - first, -side, fine);
+    if (fract(h * 67.0) < 0.6)
+        cover = max(cover, perched(p - second, side, fine));
+    return cover * roost;
+}
+
 // Distance from p to the segment a-b.
 float segment(vec2 p, vec2 a, vec2 b) {
     vec2 pa = p - a, ba = b - a;
     return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+const float LAKE_X = 0.64;          // centre, as a fraction of the width
+const float LAKE_Y = 0.947;
+const vec2 LAKE_SIZE = vec2(0.14, 0.034);   // half width and height
+const float SHORE = 0.903;          // the far bank
+
+// Where in the lake a body at this altitude shows. A true mirror image would
+// fall off the screen, so the sky is squeezed into the water: low bodies sit by
+// the far bank and high ones toward the near bank.
+float reflectedY(float altitude) {
+    return SHORE + 0.022 + 0.052 * clamp(altitude / 70.0, 0.0, 1.0);
+}
+
+// Flattens a hollow into the third ridge and keeps the front one out of the view.
+float hollow(int i, float sx, float ridge) {
+    float w = smoothstep(0.27, 0.13, abs(sx - LAKE_X));
+    if (i == 3)
+        return mix(ridge, SHORE - 0.006, w);
+    if (i == 4)
+        return mix(ridge, max(ridge, 1.005), w);
+    return ridge;
+}
+
+// Where the tree in a column of ridge i stands, if there is one.
+bool treeAt(float column, int i, out float center, out float height, out float h) {
+    float tall = 0.014 + 0.012 * float(i);
+    float spacing = tall * 0.55;
+    h = hash(vec2(column, float(i) * 7.0 + seed));
+    // they grow in stands, with clearings between
+    float stand = noise(vec2(column * 0.13, float(i) * 3.0 + seed), 4096.0);
+    height = tall * (0.6 + 0.8 * fract(h * 13.0));
+    center = (column + 0.5 + 0.16 * (fract(h * 31.0) - 0.5)) * spacing;
+    // a stand on the far bank of the lake, to be mirrored in it
+    bool bank = i == 3 && abs(center * resolution.y / resolution.x - LAKE_X - 0.02) < 0.10;
+    return (stand >= 0.45 || bank) && h >= 0.2;
+}
+
+// Lean downwind, and sway in gusts that travel across the slope
+float sway(float center, float h) {
+    float strength = sqrt(clamp((windSpeed - 2.0) / 40.0, 0.0, 1.0));
+    float gust = sin(TAU * time * 1500.0 / LOOP - center * 9.0 * sign(wind) + h * 2.0)
+                 + 0.4 * sin(TAU * time * 3700.0 / LOOP + h * 40.0);
+    return clamp(wind / 60.0, -0.6, 0.6) * 0.35 + 0.16 * strength * gust;
 }
 
 // Trees standing on ridge i. X runs along the ridge in screen heights and
@@ -140,23 +210,16 @@ float trees(float X, float y, int i, float base, float start, float scale, float
     float tall = 0.014 + 0.012 * float(i);
     float spacing = tall * 0.55;
     float column = floor(X / spacing);
-    float h = hash(vec2(column, float(i) * 7.0 + seed));
-    // they grow in stands, with clearings between
-    float stand = noise(vec2(column * 0.13, float(i) * 3.0 + seed), 4096.0);
-    if (stand < 0.45 || h < 0.2)
+    float center, height, h;
+    if (!treeAt(column, i, center, height, h))
         return 0.0;
-    float height = tall * (0.6 + 0.8 * fract(h * 13.0));
-    float center = (column + 0.5 + 0.16 * (fract(h * 31.0) - 0.5)) * spacing;
-    float ground = base - (fbm(vec2(start + center * scale, float(i)), 4096.0) - 0.45) * rough;
+    float ground = hollow(i, center * resolution.y / resolution.x,
+                          base - (fbm(vec2(start + center * scale, float(i)), 4096.0) - 0.45) * rough);
     float up = (ground - y) / height;      // 0 at the foot, 1 at the tip
     if (up > 1.1 || up < -0.5)
         return 0.0;
 
-    // Lean downwind, and sway in gusts that travel across the slope
-    float strength = sqrt(clamp((windSpeed - 2.0) / 40.0, 0.0, 1.0));
-    float gust = sin(TAU * time * 1500.0 / LOOP - center * 9.0 * sign(wind) + h * 2.0)
-                 + 0.4 * sin(TAU * time * 3700.0 / LOOP + h * 40.0);
-    float bend = clamp(wind / 60.0, -0.6, 0.6) * 0.35 + 0.16 * strength * gust;
+    float bend = sway(center, h);
     float x = X - center - bend * height * pow(max(up, 0.0), 2.0);
 
     if (hash(vec2(column + 71.0, float(i) + seed)) < evergreen) {
@@ -165,7 +228,10 @@ float trees(float X, float y, int i, float base, float start, float scale, float
         // snow rests on the top of each tier of boughs
         frost = max(smoothstep(0.55, 0.15, fract(up * 4.0)) * smoothstep(0.15, 0.5, abs(x) / max(half_, 1e-5)),
                     smoothstep(0.82, 0.95, up));
-        return smoothstep(half_ + px, half_ - px, abs(x)) * step(up, 1.0);
+        float needles = smoothstep(half_ + px, half_ - px, abs(x)) * step(up, 1.0);
+        float sitter = roosting(vec2(x / height, up), h, true, i, 1.0, px / height);
+        frost *= 1.0 - sitter;
+        return max(needles, sitter);
     }
 
     // Deciduous: a trunk and limbs, under however much crown the season allows
@@ -201,9 +267,12 @@ float trees(float X, float y, int i, float base, float start, float scale, float
     else if (draw > 0.9)
         turned = vec3(0.46, 0.31, 0.11);                                           // bronze
     vec3 own = mix(leafColor, turned, clamp(autumn * 1.6 - fract(h * 23.0) * 0.6, 0.0, 1.0));
-    foliage = vec4(own * (0.8 + 0.35 * noise(p * 7.0, 4096.0)), inside * leaf);
+    float sitter = roosting(p, h, false, i, reach / 0.27, fine);
+    cover = max(cover, sitter);
+    foliage = vec4(own * (0.8 + 0.35 * noise(p * 7.0, 4096.0)), inside * leaf * (1.0 - sitter));
     // and in clumps along the limbs
     frost = smoothstep(0.38, 0.62, noise(p * 13.0 + h * 20.0, 4096.0)) * smoothstep(0.15, 0.45, up);
+    frost *= 1.0 - sitter;
     return cover;
 }
 
@@ -213,6 +282,88 @@ float relief(float x, float down, float layer) {
     float bend = noise(vec2(x * 1.7, down * 7.0 + layer), 4096.0);
     vec2 p = vec2(x * 4.0 + down * 4.0 + bend * 2.2 + layer * 5.0, down * 9.0 + layer * 3.0);
     return noise(p, 4096.0) + 0.35 * noise(p * 2.3, 8192.0);
+}
+
+// Coverage of a wing: a swept, tapering blade from the back to its tip.
+float blade(vec2 p, vec2 front, vec2 wrist, vec2 tip, vec2 rear, float px) {
+    vec2 v[4] = vec2[](front, wrist, tip, rear);
+    float d = 1e9, inside = 1.0;
+    for (int i = 0, j = 3; i < 4; j = i, i++) {
+        vec2 e = v[j] - v[i], w = p - v[i];
+        vec2 nearest = w - e * clamp(dot(w, e) / max(dot(e, e), 1e-6), 0.0, 1.0);
+        d = min(d, dot(nearest, nearest));
+        bvec3 c = bvec3(p.y >= v[i].y, p.y < v[j].y, e.x * w.y > e.y * w.x);
+        if (all(c) || all(not(c)))
+            inside = -inside;
+    }
+    return smoothstep(px, -px, inside * sqrt(d) - 0.025);   // never quite edge-on
+}
+
+// A bird in flight seen from the side: x forward and y up, in body lengths.
+// phase is the wingbeat, open is 0 with the wings folded, goose gives a long neck.
+float flyer(vec2 p, float phase, float open, float goose, float px) {
+    float body = (length(p / vec2(0.46, 0.14)) - 1.0) * 0.14;
+    vec2 headAt = mix(vec2(0.47, 0.07), vec2(0.86, 0.10), goose);
+    float head = length(p - headAt) - mix(0.115, 0.085, goose);
+    vec2 a = vec2(0.30, 0.03), pa = p - a, ba = headAt - a;
+    float neck = length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)) - mix(0.09, 0.05, goose);
+    vec2 b = p - headAt;
+    float beak = max(abs(b.y + 0.01) - 0.04 * (1.0 - b.x / 0.22), max(-b.x, b.x - 0.22));
+    float back = -p.x - 0.32;
+    float tail = max(abs(p.y - 0.01) - (0.04 + 0.22 * back), max(-back, back - mix(0.36, 0.22, goose)));
+    float cover = smoothstep(px, -px, min(min(min(body, head), min(neck, beak)), tail));
+
+    // the tip trails the wrist, which makes the stroke look supple
+    float lift = sin(phase) * open, tip = sin(phase - 0.8) * open;
+    float sweep = 0.30 + 0.55 * (1.0 - open) + 0.40 * (1.0 - abs(tip));   // trails mid-stroke
+    cover = max(cover, blade(p, vec2(0.22, 0.04), vec2(0.14 - 0.2 * (1.0 - open), 0.50 * lift),
+                             vec2(-0.06 - sweep, 0.98 * tip), vec2(-0.20, 0.03), px));
+    return cover;
+}
+
+// One roosting bird in each stretch of hillside changes trees now and then.
+float traveller(float X, float y, int i, float base, float start, float scale, float rough, float px) {
+    const float STRETCH = 10.0;     // columns
+    const float STAY = 360.0;       // seconds in one tree; divides LOOP
+    float tall = 0.014 + 0.012 * float(i);
+    float spacing = tall * 0.55;
+    float stretch = floor(X / spacing / STRETCH);
+    float since = time + hash(vec2(stretch, float(i) + 31.0)) * STAY;
+    float visit = mod(floor(since / STAY), LOOP / STAY);
+    float u = clamp(mod(since, STAY) / 2.6, 0.0, 1.0);     // 0..1 while in flight
+
+    // the perches it is leaving and making for
+    vec2 ends[2];
+    for (int k = 0; k < 2; k++) {
+        float when = mod(visit - 1.0 + float(k), LOOP / STAY);
+        bool found = false;
+        float center = 0.0, height = 0.0, h = 0.0;
+        for (int tries = 0; tries < 6 && !found; tries++) {
+            float pick = hash(vec2(stretch * 17.0 + when, float(tries) + float(i) * 11.0));
+            found = treeAt(stretch * STRETCH + floor(pick * STRETCH), i, center, height, h);
+        }
+        if (!found)
+            return 0.0;
+        float ground = hollow(i, center * resolution.y / resolution.x,
+                              base - (fbm(vec2(start + center * scale, float(i)), 4096.0) - 0.45) * rough);
+        // near the top, riding the sway
+        ends[k] = vec2(center + sway(center, h) * height * 0.8, ground - height * 0.93);
+    }
+
+    float glide = u * u * (3.0 - 2.0 * u);
+    vec2 at = mix(ends[0], ends[1], glide);
+    at.y -= sin(3.14159 * u) * tall * 0.7;
+    float size = tall;
+    vec2 p = vec2(X - at.x, at.y - y) / size;      // y up
+    if (dot(p, p) > 0.09)
+        return 0.0;
+    float facing = sign(ends[1].x - ends[0].x + 1e-5);
+    float fine = px / size;
+    if (u >= 1.0)
+        return perched(p, facing, fine);
+    vec2 q = (p - vec2(0.0, 0.05)) / 0.2;
+    q.x *= facing;
+    return flyer(q, mod(since, STAY) * 11.0, 1.0, 0.0, fine / 0.2);
 }
 
 vec3 landscape(vec2 uv, float aspect) {
@@ -348,6 +499,7 @@ vec3 landscape(vec2 uv, float aspect) {
         float depth = float(i) / 4.0;
         float x = uv.x * aspect * (2.6 - depth) + seed * 1.37 + float(i) * 13.1;
         float ridge = base - (fbm(vec2(x, float(i)), 4096.0) - 0.45) * (0.34 - 0.14 * depth);
+        ridge = hollow(i, uv.x, ridge);
         float below = uv.y - ridge;
         vec3 layer = mix(farColor, nearColor, pow(depth, 0.8));
         // and even the middle distance shows some of the season
@@ -404,7 +556,95 @@ vec3 landscape(vec2 uv, float aspect) {
                 solid = tree;
             }
         }
+        if (i >= 2 && roost > 0.0 && below > -0.1) {
+            float mover = roost * traveller(uv.x * aspect, uv.y, i, base, seed * 1.37 + float(i) * 13.1,
+                                            2.6 - depth, 0.34 - 0.14 * depth, px);
+            if (mover > 0.0) {
+                surface = mix(surface, layer * 0.55, mover);
+                solid = max(solid, mover);
+            }
+        }
         col = mix(col, surface, solid);
+
+        // The lake lies on the third ridge, behind anything nearer
+        if (i == 3) {
+            vec2 q = (uv - vec2(LAKE_X, LAKE_Y)) / LAKE_SIZE;
+            float edge = length(q) + 0.22 * (noise(vec2(uv.x * aspect * 22.0, uv.y * 40.0 + seed), 4096.0) - 0.5);
+            if (edge < 1.15) {
+                float soft = px / LAKE_SIZE.y;
+                float bank = smoothstep(1.13, 1.0, edge);
+                col = mix(col, col * 0.62, bank * 0.7);       // wet margin
+
+                // ripples drift across, faster in wind, and settle when frozen
+                float run = time / LOOP * 1024.0 * (1.0 + step(12.0, windSpeed));
+                float wave = noise(vec2(uv.x * aspect * 34.0 + run, uv.y * 330.0), 1024.0) - 0.5;
+                float ripple = wave * (0.35 + 0.65 * clamp(windSpeed / 25.0, 0.0, 1.0)) * (1.0 - frozen);
+
+                // the sky, upside down
+                float up = clamp((uv.y - SHORE) * 7.0 + ripple * 0.3, 0.0, 1.0);
+                vec3 water = mix(horizon, zenith, pow(up, 0.8) * 0.85);
+                water = mix(water, grey, heavy * 0.8) * 0.82;
+
+                // the far bank and its trees, mirrored and broken by ripples
+                vec2 mirrored = vec2(uv.x * aspect + ripple * 0.008, 2.0 * SHORE - uv.y + ripple * 0.004);
+                vec4 unused; float unusedFrost;
+                float image = trees(mirrored.x, mirrored.y, 3, base, seed * 1.37 + 3.0 * 13.1, 2.6 - depth,
+                                    0.34 - 0.14 * depth, px * 2.0, unused, unusedFrost);
+                image = max(image, smoothstep(SHORE + 0.02, SHORE + 0.006, uv.y + ripple * 0.012));
+                water = mix(water, ground * 0.7, image * 0.85);
+
+                // a shimmering path under the sun or moon
+                float toSun = (uv.x - sunPosition.x) * aspect + wave * 0.03;
+                float toMoon = (uv.x - moonPosition.x) * aspect + wave * 0.03;
+                float spark = smoothstep(0.02, 0.35, wave + 0.08);
+                water += sunLight * sunPower * exp(-toSun * toSun * 260.0) * (0.05 + 0.30 * spark);
+                water += moonLight * moonPower * exp(-toMoon * toMoon * 500.0) * (0.25 + 1.2 * spark);
+                // and scattered glints elsewhere while either is up
+                water += (sunLight * sunPower * 0.16 + moonLight * moonPower * 0.22)
+                         * smoothstep(0.22, 0.42, wave) * (1.0 - frozen);
+
+                // the sun and moon themselves, mirrored, when they stand over the lake
+                float wobble = ripple * 0.010 * sin(uv.y * 900.0);
+                float clear = (1.0 - image) * (1.0 - 0.9 * heavy);
+                const float DISC = 0.024;
+                vec2 ms = vec2((uv.x - moonPosition.x) * aspect + wobble,
+                               (uv.y - reflectedY(moonPosition.y)) / 0.7) / DISC;     // flipped
+                if (length(ms) < 1.2) {
+                    float shows = smoothstep(0.0, 5.0, moonPosition.y) * smoothstep(5.0, 14.0, separation) * clear;
+                    water = mix(water, paintMoon(water, water, ms, px / (DISC * 0.7), night) * vec3(0.90, 0.93, 1.0), shows);
+                }
+                vec2 ss = vec2((uv.x - sunPosition.x) * aspect + wobble,
+                               (uv.y - reflectedY(sunPosition.y)) / 0.7) / DISC;
+                if (length(ss) < 3.0) {
+                    float shows = smoothstep(0.0, 6.0, sunPosition.y) * clear;
+                    float soft_ = px / (DISC * 0.7);
+                    float face = smoothstep(1.0 + soft_, 1.0 - soft_, length(ss));
+                    if (obscuration > 0.0)      // the eclipse shows in the water too
+                        face *= 1.0 - smoothstep(sizeRatio + soft_, sizeRatio - soft_,
+                                                 length(ss - eclipseOffset * vec2(1.0, 1.0)));
+                    water += sunColor * shows * (1.0 - obscuration * 0.9) * 0.25 * exp(-length(ss) * 1.5);
+                    // deeper in colour than the sun itself, to stand out on bright water;
+                    // it shines through the mirrored trees
+                    float bright = smoothstep(0.0, 6.0, sunPosition.y) * (1.0 - 0.9 * heavy);
+                    water = mix(water, sunColor * vec3(1.0, 0.86, 0.50), face * bright * (0.95 - 0.35 * image));
+                }
+
+                if (frozen > 0.0) {
+                    vec2 p = vec2(uv.x * aspect, uv.y * 3.0) * 26.0;
+                    float mottled = noise(p, 4096.0);
+                    vec2 jag = p + 1.6 * vec2(noise(p * 2.3, 4096.0), noise(p * 2.3 + 19.0, 4096.0));
+                    float crack = smoothstep(0.025, 0.0, abs(noise(jag * 0.9 + 7.0, 4096.0) - 0.5))
+                                  * smoothstep(0.45, 0.7, noise(p * 0.5 + 3.0, 4096.0));
+                    vec3 ice = mix(vec3(0.11, 0.14, 0.23), vec3(0.62, 0.72, 0.80), day);
+                    ice = mix(ice, horizon, 0.22) * (0.9 + 0.2 * mottled) + crack * (0.03 + 0.07 * day);
+                    ice += (sunLight * sunPower * exp(-toSun * toSun * 90.0) * 0.25
+                            + moonLight * moonPower * 0.30);
+                    ice = mix(ice, snowy, lying * (0.5 + 0.4 * mottled));
+                    water = mix(water, mix(ice, water, 0.12), frozen);
+                }
+                col = mix(col, water, smoothstep(1.0 + soft, 1.0 - soft, edge));
+            }
+        }
 
         // Mist pooling in the valleys
         if (i < 4) {

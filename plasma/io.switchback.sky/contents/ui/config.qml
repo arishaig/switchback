@@ -18,6 +18,7 @@ Kirigami.FormLayout {
     property real cfg_Latitude
     property real cfg_Longitude
     property real cfg_Speed
+    property alias cfg_Birds: birds.checked
     property alias cfg_LiveWeather: liveWeather.checked
     property alias cfg_FrameRate: frameRate.value
     property alias cfg_LogoMode: logoMode.currentIndex
@@ -69,6 +70,11 @@ Kirigami.FormLayout {
         id: liveWeather
         Kirigami.FormData.label: "Weather:"
         text: "Live, from Open-Meteo (sends your location, rounded to 0.1°)"
+    }
+    QQC2.CheckBox {
+        id: birds
+        Kirigami.FormData.label: "Birds:"
+        text: "Fly past now and then"
     }
     QQC2.Slider {
         Kirigami.FormData.label: "Motion speed (left is still):"

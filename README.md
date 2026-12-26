@@ -10,6 +10,65 @@ Solar-based dynamic wallpaper switcher for hyprpaper. Automatically changes your
 - Minimal resource usage
 - Systemd integration for automatic startup
 
+## KDE Plasma: Switchback Sky
+
+`plasma/io.switchback.sky` is a separate Plasma 6 wallpaper plugin. It does not
+use hyprpaper or the Python daemon: a shader draws the wallpaper live and follows
+the sun at your location.
+
+```bash
+kpackagetool6 -t Plasma/Wallpaper -i plasma/io.switchback.sky   # -u to update
+```
+
+Then pick **Switchback Sky** under *Configure Desktop and Wallpaper*. Settings
+cover style (Landscape or Flow), seed, location (set it: at 0,0 it is only guessed
+roughly from your time zone), motion speed, frame rate, logo
+and Flow colours. A lower frame rate uses less GPU. Restart Plasma after an update
+(`systemctl --user restart plasma-plasmashell`).
+
+After editing the shader, rebuild it (needs `qt6-shadertools`):
+
+```bash
+cd plasma/io.switchback.sky/contents/shaders
+/usr/lib/qt6/bin/qsb --qt6 -o sky.frag.qsb sky.frag
+```
+
+The sun and moon are computed from your location and the clock: position, phase,
+and solar and lunar eclipses. Positions are real, but the sky is compressed to fit
+the screen and both discs are drawn much larger than life. Eclipses depend on an
+accurate latitude and longitude. The Flow style shows no sun or moon.
+
+With **Live weather** on (off by default), cloud cover, rain, snow, fog and wind
+come from [Open-Meteo](https://open-meteo.com) (CC BY 4.0, free for
+non-commercial use) every 15 minutes. It needs your location to be set, and sends
+it rounded to 0.1° (about 10 km). Without a report from the last two hours, a few
+decorative clouds are drawn.
+
+Trees on the ridges lean and sway with the wind, and stand still when it is calm.
+
+**Location** is detected from your internet address (via
+[ipwho.is](https://ipwho.is)) every 15 minutes, or set by hand in the settings.
+A VPN will put you wherever it exits.
+
+**Tree types** follow the local forest, from a small grid built from the US
+National Land Cover Database (`plasma/tools/build_forest_data.py`); outside the
+contiguous US a rough latitude rule is used. Deciduous trees leaf out, turn (more reds in eastern North America, mostly gold in the West) and
+drop by date and latitude, so real timing will differ by weeks.
+
+While it is snowing, snow lies on the hills and trees; it clears when the snow
+stops, with no memory of what fell before.
+
+The hills are lit from the real direction of the sun and moon (moonlight scales
+with the phase). The terrain it falls on is invented, and ridges cast no shadows
+on each other.
+
+The nearer hills take their colour from the season and the local forest: brown
+in a bare winter, green in spring and summer, rust or gold in autumn, and dark
+green where conifers dominate.
+
+`plasma/tools/preview.qml` renders frames for chosen times without Plasma; usage
+is at the top of the file.
+
 ## Requirements
 
 - Python 3.10+
